@@ -58,7 +58,7 @@ export const Sidebar: React.FC = () => {
         <div className="h-16 flex items-center justify-between px-4 border-b border-[#1E2230]">
           <div className="flex items-center gap-3 overflow-hidden">
             <div className="w-10 h-10 rounded-xl overflow-hidden flex items-center justify-center flex-shrink-0 shadow-lg shadow-cyan-500/20 border border-[#1E2230] bg-[#08090D]">
-              <img src="/app-logo.png" alt="Daily Habit Logo" className="w-full h-full object-cover rounded-lg" />
+              <img src="/app-logo.png" alt="Daily Habit Logo" className="w-full h-full object-contain rounded-lg" />
             </div>
             {!collapsed && (
               <div className="truncate">

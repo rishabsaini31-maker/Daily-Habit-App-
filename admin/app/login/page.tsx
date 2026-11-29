@@ -87,7 +87,7 @@ export default function LoginPage() {
         {/* Header Badge & Brand */}
         <div className="flex flex-col items-center text-center mb-6">
           <div className="w-16 h-16 rounded-2xl overflow-hidden border border-[#1E2230] shadow-2xl shadow-cyan-500/20 mb-4 p-0.5 bg-[#08090D]">
-            <img src="/app-logo.png" alt="Daily Habit Logo" className="w-full h-full object-cover rounded-xl" />
+            <img src="/app-logo.png" alt="Daily Habit Logo" className="w-full h-full object-contain rounded-xl" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Focus Admin Control</h1>
           <p className="text-xs text-[#8A94A6] mt-1">
