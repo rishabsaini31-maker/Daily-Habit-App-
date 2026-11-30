@@ -28,6 +28,12 @@ import {
  */
 const resolveBaseUrl = (): string => {
   const envUrl = process.env.EXPO_PUBLIC_API_URL || '';
+  if (typeof __DEV__ !== 'undefined' && !__DEV__ && envUrl.startsWith('http://')) {
+    const isLocal = envUrl.includes('localhost') || envUrl.includes('127.0.0.1') || envUrl.includes('10.0.2.2');
+    if (!isLocal) {
+      throw new Error('Security Error: Cleartext HTTP API URLs are prohibited in production.');
+    }
+  }
   if (Platform.OS === 'android' && envUrl.includes('localhost')) {
     return envUrl.replace('localhost', '10.0.2.2');
   }
@@ -190,7 +196,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   try {
     const url = `${BASE_URL}${endpoint}`;
-    console.log(`[API Client 📡] ${options.method || 'GET'} ${url}`);
+    if (typeof __DEV__ !== 'undefined' && __DEV__) {
+      console.log(`[API Client 📡] ${options.method || 'GET'} ${url}`);
+    }
     const res = await fetch(url, {
       ...options,
       headers,

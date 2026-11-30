@@ -3,6 +3,7 @@
 // PostgreSQL & Supabase Implementation of Digital Well-Being & Blocker Data Access
 // ==============================================================================
 
+import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { PgConnection } from '../pg-connection.js';
 import { FocusScoringService } from '../../../domain/services/focus-scoring.service.js';
@@ -431,7 +432,7 @@ export class PgFocusRepository {
       [userId]
     );
 
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpCode = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
     const id = uuidv4();
 

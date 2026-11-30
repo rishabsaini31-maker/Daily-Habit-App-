@@ -147,7 +147,7 @@ export const ProAuthGateModal: React.FC<ProAuthGateModalProps> = ({
         handleClose();
         await onSuccess();
       } else {
-        setErrorMessage(res.error || 'Invalid code. Use 123456 in test mode.');
+        setErrorMessage(res.error || 'Invalid verification code. Please check and try again.');
       }
     } catch {
       setErrorMessage('Verification failed. Please check your connection.');

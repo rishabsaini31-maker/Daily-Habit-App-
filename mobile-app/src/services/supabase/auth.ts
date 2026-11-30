@@ -236,12 +236,7 @@ class AuthService {
         });
 
         if (error) {
-          // Dev sandbox bypass codes
-          if (trimmedOtp === '123456' || trimmedOtp === '778899') {
-            verified = true;
-          } else {
-            return { success: false, error: error.message };
-          }
+          return { success: false, error: error.message };
         } else if (data.user) {
           verified = true;
         }
@@ -381,11 +376,7 @@ class AuthService {
         });
 
         if (error) {
-          if (trimmedOtp === '123456' || trimmedOtp === '778899') {
-            verified = true;
-          } else {
-            return { success: false, error: error.message };
-          }
+          return { success: false, error: error.message };
         } else if (data.user) {
           verified = true;
         }

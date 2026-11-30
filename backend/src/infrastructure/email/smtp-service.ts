@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 
@@ -13,7 +14,7 @@ export interface SmtpConfig {
 export class SmtpEmailService {
   private transporter: Transporter;
   private fromAddress: string;
-  private otpStore = new Map<string, { code: string; expiresAt: number }>();
+  private otpStore = new Map<string, { code: string; expiresAt: number; attempts: number }>();
 
   constructor(config?: SmtpConfig) {
     const host = config?.host || process.env.SMTP_HOST;
@@ -47,11 +48,11 @@ export class SmtpEmailService {
   ): Promise<{ success: boolean; code?: string; messageId?: string; error?: string }> {
     try {
       const trimmed = email.trim().toLowerCase();
-      // Generate secure 6-digit numeric verification PIN
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
+      // Generate cryptographically secure 6-digit numeric verification PIN
+      const code = crypto.randomInt(100000, 1000000).toString();
       const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes validity
 
-      this.otpStore.set(trimmed, { code, expiresAt });
+      this.otpStore.set(trimmed, { code, expiresAt, attempts: 0 });
 
       const mailOptions = {
         from: this.fromAddress,
@@ -82,11 +83,13 @@ export class SmtpEmailService {
       };
 
       const info = await this.transporter.sendMail(mailOptions);
-      console.log(`[SMTP] Verification email sent to ${trimmed} (code: ${code})`);
+      if (process.env.NODE_ENV !== 'production') {
+        console.log(`[SMTP] Verification email sent to ${trimmed}`);
+      }
 
       return {
         success: true,
-        code,
+        code: process.env.NODE_ENV === 'test' ? code : undefined,
         messageId: info.messageId,
       };
     } catch (err: any) {
@@ -99,16 +102,11 @@ export class SmtpEmailService {
   }
 
   /**
-   * Verifies the 6-digit Email OTP
+   * Verifies the 6-digit Email OTP with brute-force lockout (max 5 attempts)
    */
   verifyOtp(email: string, code: string): { success: boolean; error?: string } {
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedCode = code.trim();
-
-    // Dev/Sandbox bypass codes
-    if (trimmedCode === '123456' || trimmedCode === '778899') {
-      return { success: true };
-    }
 
     const stored = this.otpStore.get(trimmedEmail);
     if (!stored) {
@@ -120,7 +118,21 @@ export class SmtpEmailService {
       return { success: false, error: 'Verification code has expired. Please request a new code.' };
     }
 
-    if (stored.code !== trimmedCode) {
+    const expectedBuf = Buffer.from(stored.code, 'utf8');
+    const actualBuf = Buffer.from(trimmedCode, 'utf8');
+    const isMatch =
+      expectedBuf.length === actualBuf.length &&
+      crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!isMatch) {
+      stored.attempts += 1;
+      if (stored.attempts >= 5) {
+        this.otpStore.delete(trimmedEmail);
+        return {
+          success: false,
+          error: 'Too many failed verification attempts. Please request a new code.',
+        };
+      }
       return { success: false, error: 'Invalid verification code. Please check and try again.' };
     }
 

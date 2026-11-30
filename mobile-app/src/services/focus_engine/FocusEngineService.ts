@@ -317,10 +317,26 @@ class FocusEngineService {
     }
 
     if (active.strictness_mode === 'friend_or_nfc') {
-      if (emergencyCode !== '778899') {
+      if (!emergencyCode || emergencyCode.trim().length !== 6) {
         return {
           success: false,
           reason: 'Invalid partner unlock code. Emergency code required.',
+        };
+      }
+      const trimmedCode = emergencyCode.trim();
+      let unlocked = await syncService.verifyFriendUnlockOtp(active.id, trimmedCode);
+      if (!unlocked) {
+        try {
+          const backendRes = await api.verifyFriendUnlockOtp(trimmedCode, active.id);
+          unlocked = Boolean(backendRes?.unlocked);
+        } catch {
+          unlocked = false;
+        }
+      }
+      if (!unlocked) {
+        return {
+          success: false,
+          reason: 'Invalid or expired partner unlock code.',
         };
       }
     }

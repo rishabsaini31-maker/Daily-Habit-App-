@@ -3,8 +3,10 @@
 // REST endpoints for Digital Well-Being OS, Screen-Time Blocking & RevenueCat
 // ==============================================================================
 
+import crypto from 'crypto';
 import { Router, Request, Response, NextFunction } from 'express';
 import { v4 as uuidv4 } from 'uuid';
+import { z } from 'zod';
 import { SqliteFocusRepository } from '../infrastructure/database/repositories/sqlite-focus.repository.js';
 import { PgFocusRepository } from '../infrastructure/database/repositories/pg-focus.repository.js';
 import { IUserRepository } from '../usecases/ports/user.repository.port.js';
@@ -12,6 +14,41 @@ import { JwtTokenService } from '../infrastructure/security/jwt-token.service.js
 import { FocusScoringService } from '../domain/services/focus-scoring.service.js';
 import { User } from '../domain/entities/user.entity.js';
 import { SupabaseClientManager } from '../infrastructure/database/supabase-client.js';
+import { authRateLimiter } from '../middleware/rate-limit.middleware.js';
+import { validateBody } from '../middleware/validation.middleware.js';
+
+const anonymousAuthSchema = z.object({
+  deviceId: z.string().min(3).max(128).optional(),
+  displayName: z.string().min(1).max(100).optional(),
+});
+
+const blockedTargetSchema = z.object({
+  platform: z.enum(['ios', 'android']).default('android'),
+  packageOrToken: z.string().min(1).max(512),
+  displayName: z.string().min(1).max(120).optional(),
+  isSurgicalFeedOnly: z.boolean().optional(),
+});
+
+const startSessionSchema = z.object({
+  id: z.string().uuid().optional(),
+  durationMinutes: z.number().int().min(1).max(1440).default(25),
+  strictnessMode: z.enum(['normal', 'deep_focus', 'friend_or_nfc']).default('normal'),
+});
+
+const completeSessionSchema = z.object({
+  sessionId: z.string().min(1).max(128),
+  actualMinutes: z.number().int().min(0).max(1440).default(25),
+});
+
+const verifyOtpSchema = z.object({
+  otpCode: z.string().min(4).max(12),
+  sessionId: z.string().max(128).optional(),
+});
+
+const migrateGuestSchema = z.object({
+  guestId: z.string().min(1).max(128),
+  oauthSub: z.string().min(1).max(128),
+});
 
 export function createFocusRouter(
   focusRepo: SqliteFocusRepository | PgFocusRepository | any,
@@ -24,7 +61,11 @@ export function createFocusRouter(
   // =========================================================================
   // 1. ANONYMOUS AUTH (Instant Frictionless Onboarding on Step 1)
   // =========================================================================
-  router.post('/auth/anonymous', async (req: Request, res: Response, next: NextFunction) => {
+  router.post(
+    '/auth/anonymous',
+    authRateLimiter,
+    validateBody(anonymousAuthSchema),
+    async (req: Request, res: Response, next: NextFunction) => {
     try {
       const deviceId = req.body.deviceId || `device_${uuidv4().substring(0, 8)}`;
       const anonEmail = `anon_${deviceId.replace(/[^a-zA-Z0-9]/g, '')}@focus.internal`;
@@ -150,27 +191,28 @@ export function createFocusRouter(
     }
   });
 
-  router.post('/focus/blocked-targets', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
-    try {
-      const userId = req.user.id;
-      const { platform, packageOrToken, displayName, isSurgicalFeedOnly } = req.body;
+  router.post(
+    '/focus/blocked-targets',
+    authMiddleware,
+    validateBody(blockedTargetSchema),
+    async (req: any, res: Response, next: NextFunction) => {
+      try {
+        const userId = req.user.id;
+        const { platform, packageOrToken, displayName, isSurgicalFeedOnly } = req.body;
 
-      if (!packageOrToken) {
-        return res.status(400).json({ error: 'packageOrToken is required' });
+        const target = await focusRepo.addBlockedTarget(userId, {
+          platform: platform || 'android',
+          packageOrToken,
+          displayName: displayName || packageOrToken,
+          isSurgicalFeedOnly: Boolean(isSurgicalFeedOnly),
+        });
+
+        res.status(200).json({ success: true, target });
+      } catch (err) {
+        next(err);
       }
-
-      const target = await focusRepo.addBlockedTarget(userId, {
-        platform: platform || 'android',
-        packageOrToken,
-        displayName: displayName || packageOrToken,
-        isSurgicalFeedOnly: Boolean(isSurgicalFeedOnly),
-      });
-
-      res.status(200).json({ success: true, target });
-    } catch (err) {
-      next(err);
     }
-  });
+  );
 
   router.delete('/focus/blocked-targets/:id', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
     try {
@@ -186,22 +228,27 @@ export function createFocusRouter(
   // =========================================================================
   // 4. FOCUS SESSIONS LIFECYCLE
   // =========================================================================
-  router.post('/focus/sessions/start', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
-    try {
-      const userId = req.user.id;
-      const { id, durationMinutes, strictnessMode } = req.body;
+  router.post(
+    '/focus/sessions/start',
+    authMiddleware,
+    validateBody(startSessionSchema),
+    async (req: any, res: Response, next: NextFunction) => {
+      try {
+        const userId = req.user.id;
+        const { id, durationMinutes, strictnessMode } = req.body;
 
-      const session = await focusRepo.createFocusSession(userId, {
-        id,
-        durationMinutes: durationMinutes || 25,
-        strictnessMode: strictnessMode || 'normal',
-      });
+        const session = await focusRepo.createFocusSession(userId, {
+          id,
+          durationMinutes: durationMinutes || 25,
+          strictnessMode: strictnessMode || 'normal',
+        });
 
-      res.status(200).json({ success: true, session });
-    } catch (err) {
-      next(err);
+        res.status(200).json({ success: true, session });
+      } catch (err) {
+        next(err);
+      }
     }
-  });
+  );
 
   router.get('/focus/sessions/active', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
     try {
@@ -213,21 +260,22 @@ export function createFocusRouter(
     }
   });
 
-  router.post('/focus/sessions/complete', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
-    try {
-      const userId = req.user.id;
-      const { sessionId, actualMinutes } = req.body;
+  router.post(
+    '/focus/sessions/complete',
+    authMiddleware,
+    validateBody(completeSessionSchema),
+    async (req: any, res: Response, next: NextFunction) => {
+      try {
+        const userId = req.user.id;
+        const { sessionId, actualMinutes } = req.body;
 
-      if (!sessionId) {
-        return res.status(400).json({ error: 'sessionId is required' });
+        const result = await focusRepo.completeFocusSession(userId, sessionId, actualMinutes ?? 25);
+        res.status(200).json(result);
+      } catch (err) {
+        next(err);
       }
-
-      const result = await focusRepo.completeFocusSession(userId, sessionId, actualMinutes || 25);
-      res.status(200).json(result);
-    } catch (err) {
-      next(err);
     }
-  });
+  );
 
   router.post('/focus/sessions/stop-early', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
     try {
@@ -251,7 +299,7 @@ export function createFocusRouter(
   router.get('/focus/sessions/history', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
     try {
       const userId = req.user.id;
-      const limit = parseInt(req.query.limit as string, 10) || 20;
+      const limit = Math.max(1, Math.min(100, parseInt(req.query.limit as string, 10) || 20));
       const sessions = await focusRepo.getPastSessions(userId, limit);
       res.status(200).json({ success: true, sessions });
     } catch (err) {
@@ -276,32 +324,39 @@ export function createFocusRouter(
   // =========================================================================
   // 6. FRIEND LOCK EMERGENCY OTP
   // =========================================================================
-  router.post('/focus/friend-lock/generate-otp', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
-    try {
-      const userId = req.user.id;
-      const { sessionId } = req.body;
-      const result = await focusRepo.generateFriendUnlockOtp(userId, sessionId);
-      res.status(200).json({ success: true, ...result });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  router.post('/focus/friend-lock/verify-otp', authMiddleware, async (req: any, res: Response, next: NextFunction) => {
-    try {
-      const userId = req.user.id;
-      const { otpCode, sessionId } = req.body;
-
-      if (!otpCode) {
-        return res.status(400).json({ error: 'otpCode is required' });
+  router.post(
+    '/focus/friend-lock/generate-otp',
+    authRateLimiter,
+    authMiddleware,
+    async (req: any, res: Response, next: NextFunction) => {
+      try {
+        const userId = req.user.id;
+        const { sessionId } = req.body;
+        const result = await focusRepo.generateFriendUnlockOtp(userId, sessionId);
+        res.status(200).json({ success: true, ...result });
+      } catch (err) {
+        next(err);
       }
-
-      const result = await focusRepo.verifyFriendUnlockOtp(userId, otpCode, sessionId);
-      res.status(200).json(result);
-    } catch (err) {
-      next(err);
     }
-  });
+  );
+
+  router.post(
+    '/focus/friend-lock/verify-otp',
+    authRateLimiter,
+    authMiddleware,
+    validateBody(verifyOtpSchema),
+    async (req: any, res: Response, next: NextFunction) => {
+      try {
+        const userId = req.user.id;
+        const { otpCode, sessionId } = req.body;
+
+        const result = await focusRepo.verifyFriendUnlockOtp(userId, otpCode, sessionId);
+        res.status(200).json(result);
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
 
   // =========================================================================
   // 7. SMART SCHEDULES
@@ -435,10 +490,22 @@ export function createFocusRouter(
   // =========================================================================
   router.post('/webhooks/revenuecat', async (req: Request, res: Response) => {
     try {
-      const authHeader = req.headers.authorization || req.headers.Authorization;
-      const expectedSecret = process.env.REVENUECAT_WEBHOOK_SECRET || 'test_secret_rc_12345';
+      const authHeader = (req.headers.authorization || req.headers.Authorization) as string | undefined;
+      const expectedSecret =
+        process.env.REVENUECAT_WEBHOOK_SECRET ||
+        (process.env.NODE_ENV === 'test' ? 'test_secret_rc_12345' : undefined);
 
-      if (!authHeader || authHeader !== `Bearer ${expectedSecret}`) {
+      if (!expectedSecret) {
+        return res.status(500).json({ error: 'Server misconfiguration: webhook secret not configured' });
+      }
+
+      const expectedHeader = `Bearer ${expectedSecret}`;
+      const isAuthorized =
+        typeof authHeader === 'string' &&
+        authHeader.length === expectedHeader.length &&
+        crypto.timingSafeEqual(Buffer.from(authHeader, 'utf8'), Buffer.from(expectedHeader, 'utf8'));
+
+      if (!isAuthorized) {
         return res.status(401).json({ error: 'Unauthorized: Invalid webhook secret' });
       }
 
@@ -533,25 +600,33 @@ export function createFocusRouter(
   // =========================================================================
   // GUEST DATA MIGRATION TO DIRECT OAUTH SUB
   // =========================================================================
-  router.post('/focus/migrate-guest', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { guestId, oauthSub } = req.body;
-      if (!guestId || !oauthSub) {
-        return res.status(400).json({ error: 'guestId and oauthSub are required' });
+  router.post(
+    '/focus/migrate-guest',
+    authMiddleware,
+    validateBody(migrateGuestSchema),
+    async (req: any, res: Response, next: NextFunction) => {
+      try {
+        const { guestId, oauthSub } = req.body;
+
+        if (req.user.id !== oauthSub && req.user.role !== 'ADMIN') {
+          return res.status(403).json({
+            error: 'Forbidden: Cannot migrate data into another user account',
+          });
+        }
+
+        await focusRepo.migrateGuestData(guestId, oauthSub);
+
+        res.status(200).json({
+          success: true,
+          migrated: true,
+          guestId,
+          oauthSub,
+        });
+      } catch (err) {
+        next(err);
       }
-
-      await focusRepo.migrateGuestData(guestId, oauthSub);
-
-      res.status(200).json({
-        success: true,
-        migrated: true,
-        guestId,
-        oauthSub,
-      });
-    } catch (err) {
-      next(err);
     }
-  });
+  );
 
   return router;
 }

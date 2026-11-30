@@ -826,7 +826,7 @@ class SyncService {
     } catch (err) {
       console.warn('RPC generate_friend_unlock_otp error:', err);
     }
-    return { otp: '778899', expires_at: new Date(Date.now() + 600000).toISOString() };
+    return null;
   }
 
   /**
@@ -845,7 +845,7 @@ class SyncService {
     } catch (err) {
       console.warn('RPC verify_friend_unlock_otp error:', err);
     }
-    return enteredOtp.trim() === '778899';
+    return false;
   }
 
   /**

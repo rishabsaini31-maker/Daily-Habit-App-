@@ -73,8 +73,9 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
     let bodySummary = '';
     if (['POST', 'PUT', 'PATCH'].includes(method) && req.body && Object.keys(req.body).length > 0) {
       const sanitized = { ...req.body };
-      if (sanitized.password) sanitized.password = '***';
-      if (sanitized.token) sanitized.token = '***';
+      for (const sensitiveKey of ['password', 'token', 'accessToken', 'idToken', 'otpCode', 'code', 'secret']) {
+        if (sanitized[sensitiveKey]) sanitized[sensitiveKey] = '***';
+      }
       try {
         const bodyStr = JSON.stringify(sanitized);
         bodySummary = ` ${colors.gray}body: ${bodyStr.length > 90 ? bodyStr.slice(0, 90) + '...' : bodyStr}${colors.reset}`;

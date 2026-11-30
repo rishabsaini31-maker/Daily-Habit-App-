@@ -82,31 +82,26 @@ class AddonsService {
 
     let isAuthorized = false;
 
-    // 1. Master development / emergency override code
-    if (trimmed === '778899') {
-      isAuthorized = true;
-    } else {
-      // 2. Direct Supabase RPC verification
-      if (activeSessionId) {
-        const verified = await syncService.verifyFriendUnlockOtp(activeSessionId, trimmed);
-        if (verified) {
+    // 1. Direct Supabase RPC verification
+    if (activeSessionId) {
+      const verified = await syncService.verifyFriendUnlockOtp(activeSessionId, trimmed);
+      if (verified) {
+        isAuthorized = true;
+      }
+    }
+
+    if (!isAuthorized) {
+      // 2. Check Backend API
+      try {
+        const backendRes = await api.verifyFriendUnlockOtp(trimmed, activeSessionId);
+        if (backendRes?.unlocked) {
           isAuthorized = true;
         }
-      }
-
-      if (!isAuthorized) {
-        // 3. Check Backend API
-        try {
-          const backendRes = await api.verifyFriendUnlockOtp(trimmed, activeSessionId);
-          if (backendRes?.unlocked) {
-            isAuthorized = true;
-          }
-        } catch {
-          // 4. In-Memory fallback check
-          if (this.inMemoryOfflineOtp === trimmed) {
-            this.inMemoryOfflineOtp = null;
-            isAuthorized = true;
-          }
+      } catch {
+        // 3. In-Memory fallback check (only when offline and matching locally generated OTP)
+        if (this.inMemoryOfflineOtp && this.inMemoryOfflineOtp === trimmed) {
+          this.inMemoryOfflineOtp = null;
+          isAuthorized = true;
         }
       }
     }

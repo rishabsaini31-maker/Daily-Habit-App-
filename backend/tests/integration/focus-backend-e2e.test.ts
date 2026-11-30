@@ -223,14 +223,14 @@ describe('Digital Well-Being & OS Blocker Backend - 8 Core Flows E2E', () => {
     expect(wrongRes.status).toBe(200);
     expect(wrongRes.body.unlocked).toBe(false);
 
-    // Test 2: Master developer bypass code succeeds
+    // Test 2: Hardcoded bypass code 778899 must be rejected
     const masterRes = await request(app)
       .post('/api/v1/focus/friend-lock/verify-otp')
       .set('Authorization', `Bearer ${token}`)
       .send({ sessionId, otpCode: '778899' });
 
     expect(masterRes.status).toBe(200);
-    expect(masterRes.body.unlocked).toBe(true);
+    expect(masterRes.body.unlocked).toBe(false);
 
     // Test 3: Valid OTP code unlocks and marks broken
     const start2 = await request(app)

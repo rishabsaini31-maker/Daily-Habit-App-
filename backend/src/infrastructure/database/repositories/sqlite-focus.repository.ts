@@ -3,6 +3,7 @@
 // Unified SQLite / PostgreSQL Repository for Digital Well-Being & OS App-Blocking
 // ==============================================================================
 
+import crypto from 'crypto';
 import { Database as DatabaseType } from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import { FocusScoringService } from '../../../domain/services/focus-scoring.service.js';
@@ -417,7 +418,7 @@ export class SqliteFocusRepository {
     `).run(userId);
 
     const id = uuidv4();
-    const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpCode = crypto.randomInt(100000, 1000000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
     this.db.prepare(`
@@ -438,16 +439,6 @@ export class SqliteFocusRepository {
     sessionId?: string;
   } {
     const trimmed = otpCode.trim();
-
-    // Fast-path master dev code
-    if (trimmed === '778899') {
-      const active = this.getActiveSession(userId);
-      const targetId = sessionId || active?.id;
-      if (targetId) {
-        this.cancelFocusSession(userId, targetId);
-      }
-      return { unlocked: true, sessionId: targetId };
-    }
 
     const row = this.db.prepare(`
       SELECT * FROM emergency_unlock_codes

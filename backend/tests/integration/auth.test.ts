@@ -115,12 +115,12 @@ describe('Auth API Endpoints', () => {
     expect(correctRes.status).toBe(200);
     expect(correctRes.body.success).toBe(true);
 
-    // 3. Dev bypass code 123456 accepted
+    // 3. Hardcoded bypass code 123456 must be rejected
     const devBypassRes = await request(app)
       .post('/api/v1/auth/verify-smtp-otp')
       .send({ email: 'any_dev@dailyhabit.app', code: '123456' });
 
-    expect(devBypassRes.status).toBe(200);
-    expect(devBypassRes.body.success).toBe(true);
+    expect(devBypassRes.status).toBe(400);
+    expect(devBypassRes.body.success).toBe(false);
   });
 });

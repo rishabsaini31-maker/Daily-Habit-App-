@@ -2,7 +2,7 @@ import rateLimit from 'express-rate-limit';
 
 export const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // 100 requests per 15 min for auth
+  max: process.env.NODE_ENV === 'test' ? 200 : 20, // Strict brute-force protection in prod
   standardHeaders: true,
   legacyHeaders: false,
   message: {

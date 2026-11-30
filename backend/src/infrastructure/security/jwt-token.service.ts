@@ -1,11 +1,26 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { ITokenService, TokenPayload } from '../../usecases/ports/token.service.port.js';
+
+// Ephemeral per-process fallback only for local dev/test when JWT_SECRET is unset
+const EPHEMERAL_DEV_SECRET = crypto.randomBytes(32).toString('hex');
 
 export class JwtTokenService implements ITokenService {
   private readonly secret: string;
 
   constructor(secret?: string) {
-    this.secret = secret || process.env.JWT_SECRET || 'habitpulse-super-secure-production-secret-key-2027';
+    const resolvedSecret = secret || process.env.JWT_SECRET;
+    if (!resolvedSecret) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('CRITICAL SECURITY ERROR: JWT_SECRET environment variable must be set in production.');
+      }
+      this.secret = EPHEMERAL_DEV_SECRET;
+    } else {
+      if (process.env.NODE_ENV === 'production' && resolvedSecret.length < 32) {
+        throw new Error('CRITICAL SECURITY ERROR: JWT_SECRET must be at least 32 characters in production.');
+      }
+      this.secret = resolvedSecret;
+    }
   }
 
   public signToken(payload: TokenPayload, expiresInSeconds: number = 3600): string {
@@ -17,13 +32,13 @@ export class JwtTokenService implements ITokenService {
         timezone: payload.timezone,
       },
       this.secret,
-      { expiresIn: expiresInSeconds }
+      { algorithm: 'HS256', expiresIn: expiresInSeconds }
     );
   }
 
   public verifyToken(token: string): TokenPayload | null {
     try {
-      const decoded = jwt.verify(token, this.secret) as any;
+      const decoded = jwt.verify(token, this.secret, { algorithms: ['HS256'] }) as any;
       if (!decoded || !decoded.sub) {
         return null;
       }

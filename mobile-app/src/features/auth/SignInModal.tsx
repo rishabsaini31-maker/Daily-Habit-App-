@@ -167,7 +167,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
       if (res.success) {
         await handlePostSignInSuccess();
       } else {
-        setErrorMessage(res.error || 'Invalid OTP code. Try 123456 in test mode.');
+        setErrorMessage(res.error || 'Invalid verification code. Please check and try again.');
       }
     } catch {
       setErrorMessage('Verification failed. Please check network.');
