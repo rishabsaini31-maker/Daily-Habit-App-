@@ -63,6 +63,8 @@ export const RootNavigator: React.FC = () => {
         return <InsightsScreen />;
       case 'rewards':
         return <RewardsScreen />;
+      case 'profile':
+        return <SettingsScreen />;
       default:
         return <HomeScreen />;
     }

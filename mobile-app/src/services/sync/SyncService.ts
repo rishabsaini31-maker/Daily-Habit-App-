@@ -1,8 +1,12 @@
+import { NativeModules, Platform } from 'react-native';
 import { supabase } from '../supabase/client';
 import { UserProfile } from '../supabase/auth';
 import oAuthService from '../oauth/OAuthService';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { api } from '../api';
+import deviceStateStore from '../persistence/DeviceStateStore';
+
+const { FocusBlockerModule } = NativeModules;
 
 export interface SyncBlockedTarget {
   id: string;
@@ -114,14 +118,56 @@ class SyncService {
   private realtimeChannel: RealtimeChannel | null = null;
 
   // ==========================================
-  // INITIALIZATION & DIRECT SUPABASE FETCH
+  // INITIALIZATION & PERSISTED HYDRATION
   // ==========================================
+  private async hydrateFromDeviceStore(): Promise<void> {
+    try {
+      const saved = await deviceStateStore.load();
+      if (saved.profile) this.inMemoryProfile = saved.profile;
+      if (Array.isArray(saved.blockedTargets)) this.inMemoryBlockedTargets = saved.blockedTargets;
+      if (Array.isArray(saved.schedules)) this.inMemorySchedules = saved.schedules;
+      if (saved.activeSession !== undefined) this.inMemoryActiveSession = saved.activeSession;
+      if (Array.isArray(saved.pastSessions)) this.inMemoryPastSessions = saved.pastSessions;
+      if (saved.todayMetrics) this.inMemoryDailyMetrics = saved.todayMetrics;
+      this.syncNativeDailyLimits();
+    } catch (err) {
+      console.warn('hydrateFromDeviceStore warning:', err);
+    }
+  }
+
+  private persistLocalState(): void {
+    deviceStateStore
+      .update({
+        profile: this.inMemoryProfile,
+        blockedTargets: this.inMemoryBlockedTargets,
+        schedules: this.inMemorySchedules,
+        activeSession: this.inMemoryActiveSession,
+        pastSessions: this.inMemoryPastSessions,
+        todayMetrics: this.inMemoryDailyMetrics,
+      })
+      .catch(() => {});
+    this.syncNativeDailyLimits();
+  }
+
+  private syncNativeDailyLimits(): void {
+    if (Platform.OS === 'android' && FocusBlockerModule?.syncDailyLimits) {
+      const payload = this.inMemoryBlockedTargets.map((t) => ({
+        package_or_token: t.package_or_token,
+        display_name: t.display_name,
+        daily_limit_minutes: t.daily_limit_minutes || 0,
+        is_always_blocked: false,
+      }));
+      FocusBlockerModule.syncDailyLimits(JSON.stringify(payload)).catch(() => {});
+    }
+  }
+
   async init(explicitUserId?: string): Promise<void> {
     try {
       const uid = explicitUserId || (await this.resolveUserId());
       this.currentUserId = uid;
 
-      // Populate default state immediately so in-memory access is never blocked
+      // Hydrate persisted device state FIRST so 2nd+ app launches restore everything instantly
+      await this.hydrateFromDeviceStore();
       this.initDefaultInMemoryState();
 
       // Load all datasets directly from Supabase in parallel with a 1500ms safety timeout
@@ -135,13 +181,14 @@ class SyncService {
       const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 1500));
       await Promise.race([fetchPromise, timeoutPromise]);
 
+      this.persistLocalState();
+
       // Subscribe to Supabase Realtime channels
       this.setupRealtimeSubscriptions(uid);
       this.isInitialized = true;
       this.notifyListeners();
     } catch (err) {
       console.warn('SyncService init direct fetch warning:', err);
-      // Fallback in-memory defaults if offline/unreachable
       this.initDefaultInMemoryState();
       this.isInitialized = true;
       this.notifyListeners();
@@ -199,8 +246,8 @@ class SyncService {
 
       if (data && !error) {
         this.inMemoryProfile = data as UserProfile;
-      } else {
-        // Auto-seed profile row in Supabase
+      } else if (!this.inMemoryProfile) {
+        // Auto-seed profile row in Supabase only if not already hydrated locally
         const defaultProfile: UserProfile = {
           id: uid,
           display_name: 'Focus Pioneer',
@@ -488,6 +535,7 @@ class SyncService {
     const current = await this.getProfile();
     const updated: UserProfile = { ...current, ...updates };
     this.inMemoryProfile = updated;
+    this.persistLocalState();
     this.notifyListeners();
 
     // Direct write to Supabase profiles table
@@ -514,6 +562,7 @@ class SyncService {
     );
     filtered.push(targetWithDefaults);
     this.inMemoryBlockedTargets = filtered;
+    this.persistLocalState();
     this.notifyListeners();
 
     // Direct upsert to Supabase
@@ -553,6 +602,7 @@ class SyncService {
           }
         : t
     );
+    this.persistLocalState();
     this.notifyListeners();
 
     try {
@@ -633,6 +683,7 @@ class SyncService {
     this.inMemoryBlockedTargets = this.inMemoryBlockedTargets.filter(
       (t) => t.package_or_token !== packageOrToken
     );
+    this.persistLocalState();
     this.notifyListeners();
 
     // Direct delete from Supabase
@@ -653,6 +704,7 @@ class SyncService {
     } else {
       this.inMemorySchedules = [schedule, ...this.inMemorySchedules];
     }
+    this.persistLocalState();
     this.notifyListeners();
 
     try {
@@ -678,6 +730,7 @@ class SyncService {
 
   async deleteSchedule(id: string): Promise<void> {
     this.inMemorySchedules = this.inMemorySchedules.filter((s) => s.id !== id);
+    this.persistLocalState();
     this.notifyListeners();
 
     try {
@@ -691,6 +744,7 @@ class SyncService {
     this.inMemorySchedules = this.inMemorySchedules.map((s) =>
       s.id === id ? { ...s, is_active: isActive } : s
     );
+    this.persistLocalState();
     this.notifyListeners();
 
     // Direct update to Supabase schedules table

@@ -60,7 +60,7 @@ const COMMON_TIMEZONES = [
 ];
 
 export const SettingsScreen: React.FC = () => {
-  const { closeModal, openModal } = useAppNavigation();
+  const { closeModal, openModal, activeModal, switchTab } = useAppNavigation();
   const { resetOnboarding } = useOnboarding();
   const { profile, updateProfile, todayMetrics } = useFocusEngine();
   const { topInset, bottomInset, responsiveContainerStyle } = useResponsiveLayout();
@@ -178,7 +178,13 @@ export const SettingsScreen: React.FC = () => {
         {/* Dynamic Header (never goes under Dynamic Island or Notch) */}
         <View style={[styles.header, { paddingTop: topInset + 6 }]}>
           <TouchableOpacity
-            onPress={closeModal}
+            onPress={() => {
+              if (activeModal) {
+                closeModal();
+              } else {
+                switchTab('home');
+              }
+            }}
             style={styles.backBtn}
             activeOpacity={0.7}
           >
@@ -198,7 +204,7 @@ export const SettingsScreen: React.FC = () => {
           style={styles.scroll}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: Math.max(bottomInset + 48, 64) },
+            { paddingBottom: Math.max(bottomInset + 100, 110) },
           ]}
           showsVerticalScrollIndicator={false}
         >

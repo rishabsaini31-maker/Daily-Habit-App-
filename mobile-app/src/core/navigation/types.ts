@@ -1,4 +1,4 @@
-export type AppTab = 'home' | 'schedules' | 'insights' | 'rewards';
+export type AppTab = 'home' | 'schedules' | 'insights' | 'rewards' | 'profile';
 
 export type AppModal =
   | 'new_focus_session'

@@ -1,7 +1,6 @@
 package com.app.focus.blocker
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -10,12 +9,13 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Pure In-Memory Android Focus Accessibility Service:
- * - 0% SharedPreferences / 0% SQLite / 0% local database
- * - State passed directly into memory over platform channel by FocusBlockerModule
- * - Intercepts full apps & surgical reels/shorts feeds in real-time
+ * Android Focus Accessibility Service:
+ * - State persisted in app-private filesDir JSON (Zero SharedPreferences / Zero SQLite)
+ * - Intercepts full apps, surgical reels/shorts feeds, and exceeded daily app limits in real-time
  */
 class FocusAccessibilityService : AccessibilityService() {
 
@@ -25,16 +25,27 @@ class FocusAccessibilityService : AccessibilityService() {
         val isSurgicalOnly: Boolean
     )
 
+    data class DailyLimitRule(
+        val packageName: String,
+        val displayName: String,
+        val dailyLimitMinutes: Int,
+        val isAlwaysBlocked: Boolean = false
+    )
+
     companion object {
         @Volatile var isShieldActive: Boolean = false
         @Volatile var antiUninstallGuard: Boolean = false
         @Volatile var strictnessMode: String = "normal"
         @Volatile var sessionEndTimeMillis: Long = 0L
         @Volatile var blockedRules: List<ActiveBlockRule> = emptyList()
+        @Volatile var dailyLimitRules: List<DailyLimitRule> = emptyList()
         @Volatile var interceptionsCount: Int = 0
 
         val dynamicInstagramSelectors = mutableListOf("clips_viewer_view_pager", "reel_viewer_container", "reels_tray_container")
         val dynamicYouTubeSelectors = mutableListOf("reel_recycler", "shorts_container", "shorts_shelf")
+
+        private const val LIMITS_FILE = "dhi_limits.json"
+        private const val SHIELD_FILE = "dhi_shield.json"
 
         fun updateDynamicSelectors(jsonStr: String) {
             try {
@@ -91,10 +102,139 @@ class FocusAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {}
             return list
         }
+
+        fun parseDailyLimitsFromJson(jsonStr: String): List<DailyLimitRule> {
+            val list = mutableListOf<DailyLimitRule>()
+            try {
+                val array = JSONArray(jsonStr)
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val pkg = obj.optString("package_or_token")
+                    if (pkg.isNotBlank()) {
+                        val limitMin = obj.optInt("daily_limit_minutes", 0)
+                        val alwaysBlock = obj.optBoolean("is_always_blocked", false)
+                        if (limitMin > 0 || alwaysBlock) {
+                            list.add(
+                                DailyLimitRule(
+                                    packageName = pkg,
+                                    displayName = obj.optString("display_name", pkg),
+                                    dailyLimitMinutes = limitMin,
+                                    isAlwaysBlocked = alwaysBlock
+                                )
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            return list
+        }
+
+        fun saveDailyLimits(context: android.content.Context, jsonStr: String) {
+            dailyLimitRules = parseDailyLimitsFromJson(jsonStr)
+            try {
+                File(context.filesDir, LIMITS_FILE).writeText(jsonStr)
+            } catch (_: Exception) {}
+        }
+
+        fun saveShieldState(
+            context: android.content.Context,
+            active: Boolean,
+            rulesJson: String,
+            strictness: String,
+            antiUninstall: Boolean,
+            endTimeMillis: Long
+        ) {
+            try {
+                val obj = JSONObject().apply {
+                    put("active", active)
+                    put("rulesJson", rulesJson)
+                    put("strictness", strictness)
+                    put("antiUninstall", antiUninstall)
+                    put("endTimeMillis", endTimeMillis)
+                }
+                File(context.filesDir, SHIELD_FILE).writeText(obj.toString())
+            } catch (_: Exception) {}
+        }
+
+        fun clearPersistedShieldState(context: android.content.Context) {
+            try {
+                val f = File(context.filesDir, SHIELD_FILE)
+                if (f.exists()) f.delete()
+            } catch (_: Exception) {}
+        }
+
+        fun restoreFromDiskIfNeeded(context: android.content.Context) {
+            try {
+                if (dailyLimitRules.isEmpty()) {
+                    val limitsFile = File(context.filesDir, LIMITS_FILE)
+                    if (limitsFile.exists()) {
+                        dailyLimitRules = parseDailyLimitsFromJson(limitsFile.readText())
+                    }
+                }
+                if (!isShieldActive) {
+                    val shieldFile = File(context.filesDir, SHIELD_FILE)
+                    if (shieldFile.exists()) {
+                        val obj = JSONObject(shieldFile.readText())
+                        val endMs = obj.optLong("endTimeMillis", 0L)
+                        if (obj.optBoolean("active", false) && (endMs == 0L || System.currentTimeMillis() < endMs)) {
+                            updateBlockingState(
+                                active = true,
+                                rules = parseRulesFromJson(obj.optString("rulesJson", "[]")),
+                                strictness = obj.optString("strictness", "normal"),
+                                antiUninstall = obj.optBoolean("antiUninstall", false),
+                                endTimeMillis = endMs
+                            )
+                        } else if (endMs > 0L && System.currentTimeMillis() >= endMs) {
+                            shieldFile.delete()
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastToastTime = 0L
+    private var lastUsageRefreshMs = 0L
+    private val cachedUsageMs = ConcurrentHashMap<String, Long>()
+    @Volatile private var currentForegroundPackage: String? = null
+    private var scheduledLimitCheckRunnable: Runnable? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        restoreFromDiskIfNeeded(applicationContext)
+    }
+
+    private fun getExactTodayUsageMs(packageName: String): Long {
+        val now = System.currentTimeMillis()
+        if (now - lastUsageRefreshMs > 2500L || !cachedUsageMs.containsKey(packageName)) {
+            val fresh = UsageTimeCalculator.getAllTodayUsageMs(applicationContext)
+            cachedUsageMs.clear()
+            cachedUsageMs.putAll(fresh)
+            lastUsageRefreshMs = now
+        }
+        return cachedUsageMs[packageName] ?: 0L
+    }
+
+    private fun scheduleLimitReCheck(packageName: String, displayName: String, limitMs: Long, usedMs: Long) {
+        scheduledLimitCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+        val remainingMs = (limitMs - usedMs).coerceAtLeast(1000L)
+        val delayMs = remainingMs.coerceAtMost(10_000L)
+        val runnable = Runnable {
+            if (currentForegroundPackage == packageName) {
+                val freshUsed = getExactTodayUsageMs(packageName)
+                if (freshUsed >= limitMs) {
+                    interceptionsCount++
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    triggerInterceptionOverlay("$displayName (Daily Limit Reached)", packageName)
+                } else {
+                    scheduleLimitReCheck(packageName, displayName, limitMs, freshUsed)
+                }
+            }
+        }
+        scheduledLimitCheckRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         try {
@@ -102,13 +242,46 @@ class FocusAccessibilityService : AccessibilityService() {
 
             val packageName = event.packageName?.toString() ?: return
 
+            // Restore rules if service was restarted by OS
+            restoreFromDiskIfNeeded(applicationContext)
+
+            // Track current foreground package for passive limit monitoring
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                currentForegroundPackage = packageName
+            }
+
             // Never intercept or inspect our own app (prevents self-closing or UI freezes)
             if (packageName == applicationContext.packageName) return
 
             // 0. Auto-expiration check in memory
             if (sessionEndTimeMillis > 0 && System.currentTimeMillis() >= sessionEndTimeMillis) {
                 clearBlockingState()
-                return
+                clearPersistedShieldState(applicationContext)
+            }
+
+            // =========================================================================
+            // 0.5 DAILY TIME LIMIT ENFORCEMENT (Active even outside Focus Sessions)
+            // =========================================================================
+            val limitRule = dailyLimitRules.find { it.packageName == packageName }
+            if (limitRule != null) {
+                if (limitRule.isAlwaysBlocked) {
+                    interceptionsCount++
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    triggerInterceptionOverlay(limitRule.displayName, packageName)
+                    return
+                }
+                if (limitRule.dailyLimitMinutes > 0) {
+                    val limitMs = limitRule.dailyLimitMinutes * 60_000L
+                    val usedMs = getExactTodayUsageMs(packageName)
+                    if (usedMs >= limitMs) {
+                        interceptionsCount++
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                        triggerInterceptionOverlay("${limitRule.displayName} (Daily Limit Reached)", packageName)
+                        return
+                    } else {
+                        scheduleLimitReCheck(packageName, limitRule.displayName, limitMs, usedMs)
+                    }
+                }
             }
 
             // =========================================================================

@@ -19,7 +19,6 @@ export const Step1WelcomeHook: React.FC = () => {
       <View style={[styles.topHeader, responsiveContainerStyle]}>
         <View style={styles.brandBadge}>
           <Image source={APP_LOGO} style={styles.logoTiny} resizeMode="contain" />
-          <Text style={styles.brandTitle}>DHI</Text>
         </View>
         <TouchableOpacity
           style={styles.topSignInBtn}

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import syncService from '../../services/sync/SyncService';
 import { api } from '../../services/api';
+import deviceStateStore from '../../services/persistence/DeviceStateStore';
 
 interface OnboardingContextType {
   hasCompletedOnboarding: boolean;
@@ -41,15 +42,32 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const lifetimeYearsLost = Number(((dailyScreenHours / 16) * 60).toFixed(1));
 
   useEffect(() => {
-    // Check if user profile already has baseline configured in Supabase (with fast safety timeout)
+    // Check persisted local device state first (instant, works offline), then verify cloud profile
     const initCheck = async () => {
       try {
+        const saved = await deviceStateStore.load();
+        if (saved.selectedApps && saved.selectedApps.length > 0) {
+          setSelectedApps(saved.selectedApps);
+        }
+        if (saved.dailyBaselineMinutes && saved.dailyBaselineMinutes > 0) {
+          setDailyScreenHours(Number((saved.dailyBaselineMinutes / 60).toFixed(1)));
+        }
+        if (saved.hasCompletedOnboarding) {
+          setHasCompletedOnboarding(true);
+          setIsLoading(false);
+          return;
+        }
+
         const timeoutPromise = new Promise<null>((resolve) =>
-          setTimeout(() => resolve(null), 600)
+          setTimeout(() => resolve(null), 3000)
         );
         const profile = await Promise.race([syncService.getProfile(), timeoutPromise]);
         if (profile && profile.daily_baseline_minutes && profile.daily_baseline_minutes > 0) {
           setHasCompletedOnboarding(true);
+          await deviceStateStore.update({
+            hasCompletedOnboarding: true,
+            dailyBaselineMinutes: profile.daily_baseline_minutes,
+          });
         }
       } catch {
         // start onboarding
@@ -89,10 +107,15 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const finishOnboarding = async () => {
     setHasCompletedOnboarding(true);
+    const baselineMinutes = Math.round(dailyScreenHours * 60);
+    await deviceStateStore.update({
+      hasCompletedOnboarding: true,
+      selectedApps,
+      dailyBaselineMinutes: baselineMinutes,
+    });
 
     try {
       // 1. Update Supabase profile directly with baseline screen time
-      const baselineMinutes = Math.round(dailyScreenHours * 60);
       await syncService.updateProfile({
         daily_baseline_minutes: baselineMinutes,
       });
@@ -135,6 +158,7 @@ export const OnboardingProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const resetOnboarding = async () => {
     setHasCompletedOnboarding(false);
     setCurrentStep(1);
+    await deviceStateStore.update({ hasCompletedOnboarding: false });
   };
 
   return (

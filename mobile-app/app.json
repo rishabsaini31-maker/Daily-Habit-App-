@@ -26,7 +26,7 @@
         "backgroundColor": "#08090D"
       },
       "package": "com.dhi.focus",
-      "versionCode": 3
+      "versionCode": 4
     },
     "web": {
       "favicon": "./assets/favicon.png"

@@ -188,15 +188,16 @@ class FocusEngineService {
         const pkgLower = target.package_or_token.toLowerCase();
         const matched = usageList.find((u) => u.packageName.toLowerCase() === pkgLower);
         if (matched && typeof matched.minutes === 'number') {
+          const exactSeconds = typeof matched.seconds === 'number' ? matched.seconds : matched.minutes * 60;
           if (target.time_spent_today_minutes !== matched.minutes) {
             target.time_spent_today_minutes = matched.minutes;
             hasChanges = true;
+          }
 
-            // Enforce limit if daily allowance is reached
-            if (target.daily_limit_minutes && target.daily_limit_minutes > 0) {
-              if (matched.minutes >= target.daily_limit_minutes) {
-                nativeBlocker.toggleAppBlock(target.package_or_token, true).catch(() => {});
-              }
+          // Enforce limit if daily allowance is reached (checked with exact second precision)
+          if (target.daily_limit_minutes && target.daily_limit_minutes > 0) {
+            if (exactSeconds >= target.daily_limit_minutes * 60) {
+              nativeBlocker.toggleAppBlock(target.package_or_token, true).catch(() => {});
             }
           }
         }

@@ -1,5 +1,9 @@
+import { NativeModules, Platform } from 'react-native';
 import { api } from '../api';
 import revenueCat from '../revenuecat/RevenueCatService';
+import deviceStateStore from '../persistence/DeviceStateStore';
+
+const { FocusBlockerModule } = NativeModules;
 
 export interface OAuthUser {
   sub: string;
@@ -16,8 +20,8 @@ export interface OAuthUser {
  * - Generates verified OAuth tokens for Supabase accessToken callback
  */
 class OAuthService {
-  // Pure In-Memory State
-  private inMemoryDeviceGuestId: string = `guest_dev_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
+  // Persistent Device Guest State (backed by DeviceStateStore + Hardware ANDROID_ID)
+  private inMemoryDeviceGuestId: string | null = null;
   private inMemorySubId: string | null = null;
   private inMemoryProvider: 'apple' | 'google' | 'guest' | null = null;
   private inMemoryIdToken: string | null = null;
@@ -62,14 +66,40 @@ class OAuthService {
   }
 
   /**
-   * Generates or retrieves the in-memory device guest ID.
-   * Ensures users never hit a login wall during initial onboarding.
+   * Generates or retrieves the persistent device guest ID.
+   * Uses hardware-scoped ANDROID_ID / DeviceStateStore so 2nd+ launches on the same phone
+   * keep the exact same identity and never restart onboarding from zero.
    */
   async getDeviceGuestId(): Promise<string> {
-    if (!this.inMemoryDeviceGuestId) {
-      this.inMemoryDeviceGuestId = `guest_dev_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
+    if (this.inMemoryDeviceGuestId) {
+      return this.inMemoryDeviceGuestId;
     }
-    return this.inMemoryDeviceGuestId;
+
+    const saved = await deviceStateStore.load();
+    if (saved.deviceGuestId) {
+      this.inMemoryDeviceGuestId = saved.deviceGuestId;
+      return this.inMemoryDeviceGuestId;
+    }
+
+    let resolvedId: string | null = null;
+    if (Platform.OS === 'android' && FocusBlockerModule?.getDeviceId) {
+      try {
+        const androidId = await FocusBlockerModule.getDeviceId();
+        if (androidId && typeof androidId === 'string' && androidId.length >= 4) {
+          resolvedId = `guest_dev_${androidId}`;
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    if (!resolvedId) {
+      resolvedId = `guest_dev_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 10)}`;
+    }
+
+    this.inMemoryDeviceGuestId = resolvedId;
+    await deviceStateStore.update({ deviceGuestId: resolvedId });
+    return resolvedId;
   }
 
   /**

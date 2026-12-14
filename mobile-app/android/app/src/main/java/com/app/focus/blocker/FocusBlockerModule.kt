@@ -22,9 +22,9 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.util.Base64
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import com.facebook.react.bridge.*
-import java.util.Calendar
 
 class FocusBlockerModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
@@ -203,61 +203,25 @@ class FocusBlockerModule(private val reactContext: ReactApplicationContext) :
     }
 
     // =========================================================================
-    // 2. REAL APP USAGE STATS QUERY (UsageStatsManager - queryAndAggregate)
+    // 2. REAL APP USAGE STATS QUERY (Exact UsageEvents Foreground Calculator)
     // =========================================================================
     @ReactMethod
     fun getDailyAppUsageMinutes(promise: Promise) {
         try {
-            val usageStatsManager =
-                reactContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
             val pm = reactContext.packageManager
-
-            val calendar = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            val startOfDay = calendar.timeInMillis
-            val now = System.currentTimeMillis()
-
-            // 1. Use queryAndAggregateUsageStats for exact cumulative foreground time
-            val aggregatedStats = try {
-                usageStatsManager.queryAndAggregateUsageStats(startOfDay, now)
-            } catch (_: Exception) {
-                emptyMap()
-            }
-
-            val resultMap = mutableMapOf<String, Long>()
-
-            if (!aggregatedStats.isNullOrEmpty()) {
-                for ((pkg, usage) in aggregatedStats) {
-                    if (usage.totalTimeInForeground > 0) {
-                        resultMap[pkg] = usage.totalTimeInForeground
-                    }
-                }
-            } else {
-                // Fallback to queryUsageStats
-                val stats = usageStatsManager.queryUsageStats(
-                    UsageStatsManager.INTERVAL_DAILY,
-                    startOfDay,
-                    now
-                )
-                stats?.forEach { usage ->
-                    val existing = resultMap[usage.packageName] ?: 0L
-                    resultMap[usage.packageName] = Math.max(existing, usage.totalTimeInForeground)
-                }
-            }
+            val resultMap = UsageTimeCalculator.getAllTodayUsageMs(reactContext)
 
             val resultArray = Arguments.createArray()
             resultMap.entries
-                .filter { it.value > 15000L } // Active for at least 15 seconds
+                .filter { it.value > 5000L } // Active for at least 5 seconds
                 .sortedByDescending { it.value }
                 .forEach { entry ->
                     val pkg = entry.key
                     val totalMs = entry.value
-                    // Round up to 1 minute if at least 15s, otherwise exact rounded minutes
-                    val minutes = if (totalMs in 15000L..59999L) 1 else Math.round(totalMs / 60000.0).toInt()
+                    val seconds = (totalMs / 1000).toInt()
+                    val minutes = Math.floor(totalMs / 60000.0).toInt().let { m ->
+                        if (m == 0 && totalMs >= 30000L) 1 else m
+                    }
 
                     var appName = pkg
                     try {
@@ -269,7 +233,7 @@ class FocusBlockerModule(private val reactContext: ReactApplicationContext) :
                         putString("packageName", pkg)
                         putString("appName", appName)
                         putInt("minutes", minutes)
-                        putInt("seconds", (totalMs / 1000).toInt())
+                        putInt("seconds", seconds)
                         val icon = getAppIconBase64(pkg)
                         if (icon != null) {
                             putString("iconBase64", icon)
@@ -370,8 +334,55 @@ class FocusBlockerModule(private val reactContext: ReactApplicationContext) :
     }
 
     // =========================================================================
-    // 3. SHIELD ENFORCEMENT & IN-MEMORY BRIDGE
+    // 3. SHIELD ENFORCEMENT, PERSISTENT DEVICE STATE & DAILY LIMITS
     // =========================================================================
+    @ReactMethod
+    fun getDeviceId(promise: Promise) {
+        try {
+            val androidId = Settings.Secure.getString(
+                reactContext.contentResolver,
+                Settings.Secure.ANDROID_ID
+            )
+            promise.resolve(androidId ?: "")
+        } catch (_: Exception) {
+            promise.resolve("")
+        }
+    }
+
+    @ReactMethod
+    fun savePersistedState(jsonState: String, promise: Promise) {
+        try {
+            File(reactContext.filesDir, "dhi_app_state.json").writeText(jsonState)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("STATE_SAVE_ERROR", e.localizedMessage, e)
+        }
+    }
+
+    @ReactMethod
+    fun loadPersistedState(promise: Promise) {
+        try {
+            val file = File(reactContext.filesDir, "dhi_app_state.json")
+            if (file.exists()) {
+                promise.resolve(file.readText())
+            } else {
+                promise.resolve(null)
+            }
+        } catch (_: Exception) {
+            promise.resolve(null)
+        }
+    }
+
+    @ReactMethod
+    fun syncDailyLimits(limitsJson: String, promise: Promise) {
+        try {
+            FocusAccessibilityService.saveDailyLimits(reactContext, limitsJson)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("LIMITS_SYNC_ERROR", e.localizedMessage, e)
+        }
+    }
+
     @ReactMethod
     fun activateShield(
         blockedPackagesJSON: String,
@@ -382,12 +393,21 @@ class FocusBlockerModule(private val reactContext: ReactApplicationContext) :
     ) {
         val rules = FocusAccessibilityService.parseRulesFromJson(blockedPackagesJSON)
         val endMillis = if (endTimeMillisDouble > 0) endTimeMillisDouble.toLong() else 0L
+        val antiUninstall = denyAppRemoval || strictnessMode == "deep_focus"
 
         FocusAccessibilityService.updateBlockingState(
             active = true,
             rules = rules,
             strictness = strictnessMode,
-            antiUninstall = denyAppRemoval || strictnessMode == "deep_focus",
+            antiUninstall = antiUninstall,
+            endTimeMillis = endMillis
+        )
+        FocusAccessibilityService.saveShieldState(
+            context = reactContext,
+            active = true,
+            rulesJson = blockedPackagesJSON,
+            strictness = strictnessMode,
+            antiUninstall = antiUninstall,
             endTimeMillis = endMillis
         )
 
@@ -397,6 +417,7 @@ class FocusBlockerModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun deactivateShield(promise: Promise) {
         FocusAccessibilityService.clearBlockingState()
+        FocusAccessibilityService.clearPersistedShieldState(reactContext)
         promise.resolve(true)
     }
 

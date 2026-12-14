@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Alert,
   Modal,
+  Image,
 } from 'react-native';
 import {
   Crown,
@@ -24,6 +25,8 @@ import ChronographClock from '../../core/theme/components/ChronographClock';
 import AppLogo from '../../core/theme/components/AppLogo';
 import { useAppNavigation } from '../../core/navigation/NavigationContext';
 import { useFocusEngine } from '../../services/focus_engine/FocusEngineContext';
+
+const APP_LOGO = require('../../../assets/images/app-logo.png');
 
 export const HomeScreen: React.FC = () => {
   const { openModal, presentShield } = useAppNavigation();
@@ -97,7 +100,7 @@ export const HomeScreen: React.FC = () => {
             style={styles.brandRow}
             accessibilityLabel="Open Full Screen Profile"
           >
-            <Text style={styles.brandTitle}>DHI</Text>
+            <Image source={APP_LOGO} style={styles.brandLogo} resizeMode="contain" />
           </TouchableOpacity>
 
           <View style={styles.headerRightGroup}>
@@ -365,7 +368,15 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingVertical: 4,
+  },
+  brandLogo: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
   },
   brandTitle: {
     fontSize: 23,

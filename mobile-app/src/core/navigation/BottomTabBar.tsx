@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { Shield, Calendar, BarChart2, Award, LucideIcon } from 'lucide-react-native';
+import { Shield, Calendar, BarChart2, Award, User, LucideIcon } from 'lucide-react-native';
 import { colors } from '../theme/tokens';
 import { useResponsiveLayout } from '../theme/useResponsiveLayout';
 import { AppTab } from './types';
@@ -18,6 +18,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({ activeTab, onTabPres
     { key: 'schedules', label: 'Schedules', icon: Calendar },
     { key: 'insights', label: 'Insights', icon: BarChart2 },
     { key: 'rewards', label: 'Rewards', icon: Award },
+    { key: 'profile', label: 'Profile', icon: User },
   ];
 
   return (
@@ -26,7 +27,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({ activeTab, onTabPres
         style={[
           styles.floatingBar,
           {
-            maxWidth: isWide ? 440 : 360,
+            maxWidth: isWide ? 480 : 390,
           },
         ]}
       >
@@ -95,7 +96,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#273A5A', // Figma selected tab background
   },
   tabLabel: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '500',
     color: colors.secondaryMutedText,
   },
