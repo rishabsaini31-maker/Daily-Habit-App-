@@ -899,4 +899,21 @@ export const api = {
       body: JSON.stringify({ email, code }),
     });
   },
+
+  async getActiveAds(placement?: string) {
+    const qs = placement ? `?placement=${encodeURIComponent(placement)}` : '';
+    return await request<{ success: boolean; ads: any[] }>(`/ads/active${qs}`);
+  },
+
+  async recordAdImpression(adId: string) {
+    return await request<{ success: boolean }>(`/ads/${encodeURIComponent(adId)}/impression`, {
+      method: 'POST',
+    });
+  },
+
+  async recordAdClick(adId: string) {
+    return await request<{ success: boolean }>(`/ads/${encodeURIComponent(adId)}/click`, {
+      method: 'POST',
+    });
+  },
 };

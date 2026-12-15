@@ -12,6 +12,7 @@ import { SqliteTemplateRepository } from '../infrastructure/database/repositorie
 import { SqliteAuditLogRepository } from '../infrastructure/database/repositories/sqlite-audit-log.repository.js';
 import { SqliteFocusRepository } from '../infrastructure/database/repositories/sqlite-focus.repository.js';
 import { PgFocusRepository } from '../infrastructure/database/repositories/pg-focus.repository.js';
+import { SqliteAdRepository, PgAdRepository } from '../infrastructure/database/repositories/ad.repository.js';
 
 // Services
 import { JwtTokenService } from '../infrastructure/security/jwt-token.service.js';
@@ -61,6 +62,7 @@ import { createTemplateRouter } from './template.controller.js';
 import { createAdminRouter } from './admin.controller.js';
 import { createHealthRouter } from './health.controller.js';
 import { createFocusRouter } from './focus.controller.js';
+import { createAdsRouter, createAdminAdsRouter } from './ads.controller.js';
 
 export function createApiRouter(db: DatabaseType): Router {
   const router = Router();
@@ -82,6 +84,7 @@ export function createApiRouter(db: DatabaseType): Router {
   const focusRepo = isPostgres
     ? (new PgFocusRepository() as any)
     : new SqliteFocusRepository(db);
+  const adRepo = isPostgres ? new PgAdRepository() : new SqliteAdRepository(db);
 
   // Instantiate Infrastructure Services
   const tokenService = new JwtTokenService();
@@ -212,6 +215,8 @@ export function createApiRouter(db: DatabaseType): Router {
     )
   );
   router.use('/health', createHealthRouter());
+  router.use('/ads', createAdsRouter(adRepo));
+  router.use('/admin/ads', createAdminAdsRouter(adRepo, authMiddleware));
   router.use(createFocusRouter(focusRepo, userRepo, tokenService, authMiddleware));
 
   return router;

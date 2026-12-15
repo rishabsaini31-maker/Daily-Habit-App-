@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Database,
   Radio,
+  Megaphone,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -33,6 +34,12 @@ export const Sidebar: React.FC = () => {
       name: 'Users & Subscriptions',
       href: '/users',
       icon: Users,
+    },
+    {
+      name: 'Ads & Promotions',
+      href: '/ads',
+      icon: Megaphone,
+      badge: 'Ads',
     },
     {
       name: 'OTA Remote Config',

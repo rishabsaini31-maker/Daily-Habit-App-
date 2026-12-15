@@ -12,6 +12,7 @@ import { Gem, Flame, Users, Radio, Check } from 'lucide-react-native';
 import { colors, typography, spacing } from '../../core/theme/tokens';
 import { useResponsiveLayout } from '../../core/theme/useResponsiveLayout';
 import GlassCard from '../../core/theme/components/GlassCard';
+import SponsoredAdSection from '../../core/theme/components/SponsoredAdSection';
 import { useFocusEngine } from '../../services/focus_engine/FocusEngineContext';
 import addonsService from '../../services/addons/AddonsService';
 
@@ -197,6 +198,8 @@ export const RewardsScreen: React.FC = () => {
             </Text>
           </TouchableOpacity>
         </GlassCard>
+
+        <SponsoredAdSection placement="rewards" />
       </ScrollView>
 
       <Modal

@@ -23,6 +23,7 @@ import GlassCard from '../../core/theme/components/GlassCard';
 import PrimaryPillButton from '../../core/theme/components/PrimaryPillButton';
 import ChronographClock from '../../core/theme/components/ChronographClock';
 import AppLogo from '../../core/theme/components/AppLogo';
+import SponsoredAdSection from '../../core/theme/components/SponsoredAdSection';
 import { useAppNavigation } from '../../core/navigation/NavigationContext';
 import { useFocusEngine } from '../../services/focus_engine/FocusEngineContext';
 
@@ -317,6 +318,9 @@ export const HomeScreen: React.FC = () => {
                 </View>
               </GlassCard>
             </TouchableOpacity>
+
+            {/* Admin-Controlled Sponsored Ad Section */}
+            <SponsoredAdSection placement="home" />
           </>
         )}
       </ScrollView>

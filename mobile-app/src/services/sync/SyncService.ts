@@ -955,6 +955,48 @@ class SyncService {
       }
     }
   }
+  async getActiveAds(placement: 'all' | 'home' | 'insights' | 'rewards' = 'all'): Promise<any[]> {
+    try {
+      const { data, error } = await supabase
+        .from('app_ads')
+        .select('*')
+        .eq('is_active', true)
+        .in('placement', placement === 'all' ? ['all', 'home', 'insights', 'rewards'] : ['all', placement])
+        .order('priority', { ascending: false })
+        .order('created_at', { ascending: false });
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data;
+      }
+    } catch {
+      // fallback to REST backend
+    }
+
+    try {
+      const res = await api.getActiveAds(placement);
+      return Array.isArray(res?.ads) ? res.ads : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async recordAdImpression(adId: string): Promise<void> {
+    try {
+      await Promise.resolve(supabase.rpc('increment_ad_impression', { p_ad_id: adId })).catch(() => {});
+      await api.recordAdImpression(adId).catch(() => {});
+    } catch {
+      // ignore analytics failure
+    }
+  }
+
+  async recordAdClick(adId: string): Promise<void> {
+    try {
+      await Promise.resolve(supabase.rpc('increment_ad_click', { p_ad_id: adId })).catch(() => {});
+      await api.recordAdClick(adId).catch(() => {});
+    } catch {
+      // ignore analytics failure
+    }
+  }
 }
 
 export const syncService = new SyncService();

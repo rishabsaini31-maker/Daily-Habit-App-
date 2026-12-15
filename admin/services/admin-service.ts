@@ -82,6 +82,35 @@ export interface EmergencyUnlockLogEntry {
   created_at: string;
 }
 
+export interface AdCampaign {
+  id: string;
+  title: string;
+  description: string;
+  sponsor_name: string;
+  image_url: string | null;
+  cta_text: string;
+  target_url: string;
+  placement: 'all' | 'home' | 'insights' | 'rewards';
+  priority: number;
+  is_active: boolean;
+  impressions_count: number;
+  clicks_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateAdCampaignInput {
+  title: string;
+  description: string;
+  sponsor_name?: string;
+  image_url?: string | null;
+  cta_text?: string;
+  target_url: string;
+  placement?: 'all' | 'home' | 'insights' | 'rewards';
+  priority?: number;
+  is_active?: boolean;
+}
+
 export class AdminService {
   /**
    * Authenticate Admin with Email & Password via secure pgcrypto RPC
@@ -456,5 +485,91 @@ export class AdminService {
       return [];
     }
     return (data || []) as EmergencyUnlockLogEntry[];
+  }
+
+  /**
+   * Ads & Sponsored Campaigns Management
+   */
+  static async getAds(): Promise<AdCampaign[]> {
+    const supabase = getAdminSupabaseClient();
+    const { data, error } = await supabase
+      .from('app_ads')
+      .select('*')
+      .order('priority', { ascending: false })
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('[AdminService.getAds] Error:', error);
+      return [];
+    }
+    return (data || []) as AdCampaign[];
+  }
+
+  static async createAd(input: CreateAdCampaignInput): Promise<AdCampaign | null> {
+    const supabase = getAdminSupabaseClient();
+    const { data, error } = await supabase
+      .from('app_ads')
+      .insert({
+        title: input.title.trim(),
+        description: input.description.trim(),
+        sponsor_name: (input.sponsor_name || 'Sponsored').trim(),
+        image_url: input.image_url?.trim() || null,
+        cta_text: (input.cta_text || 'Learn More').trim(),
+        target_url: input.target_url.trim(),
+        placement: input.placement || 'all',
+        priority: input.priority ?? 0,
+        is_active: input.is_active !== false,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.error('[AdminService.createAd] Error:', error);
+      throw new Error(error.message);
+    }
+    return data as AdCampaign;
+  }
+
+  static async updateAd(id: string, input: Partial<CreateAdCampaignInput>): Promise<AdCampaign | null> {
+    const supabase = getAdminSupabaseClient();
+    const { data, error } = await supabase
+      .from('app_ads')
+      .update({
+        ...input,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (error) {
+      console.error('[AdminService.updateAd] Error:', error);
+      throw new Error(error.message);
+    }
+    return data as AdCampaign;
+  }
+
+  static async toggleAd(id: string, isActive: boolean): Promise<boolean> {
+    const supabase = getAdminSupabaseClient();
+    const { error } = await supabase
+      .from('app_ads')
+      .update({ is_active: isActive, updated_at: new Date().toISOString() })
+      .eq('id', id);
+
+    if (error) {
+      console.error('[AdminService.toggleAd] Error:', error);
+      return false;
+    }
+    return true;
+  }
+
+  static async deleteAd(id: string): Promise<boolean> {
+    const supabase = getAdminSupabaseClient();
+    const { error } = await supabase.from('app_ads').delete().eq('id', id);
+    if (error) {
+      console.error('[AdminService.deleteAd] Error:', error);
+      return false;
+    }
+    return true;
   }
 }
